@@ -25,7 +25,7 @@ impl Corrector {
         let word = word.to_lowercase();
         let candidates = build_complex_candidates(&word);
 
-        let mut min_d = std::f64::MAX;
+        let mut min_d = f64::MAX;
 
         let mut result = vec![];
         for candidate in candidates {

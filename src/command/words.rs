@@ -3,14 +3,14 @@ use std::collections::HashMap;
 use std::io::{stdin, Read};
 use std::path::Path;
 
-use structopt::StructOpt;
+use clap::Parser;
 
 use crate::dictionary::Dictionary;
 use crate::errors::AppResultU;
 use crate::str_utils;
 
 
-#[derive(Debug, Default, StructOpt)]
+#[derive(Debug, Default, Parser)]
 pub struct Opt {
 }
 

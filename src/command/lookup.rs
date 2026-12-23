@@ -4,7 +4,7 @@ use std::io::{stdin, stdout, Write};
 use std::path::Path;
 
 use rustyline;
-use structopt::StructOpt;
+use clap::Parser;
 
 use crate::dictionary::Dictionary;
 use crate::errors::{AppResult, AppResultU};
@@ -16,57 +16,57 @@ use crate::screen;
 const DEFAULT_PROMPT: &str = "Eitaro> ";
 
 
-#[derive(Debug, StructOpt)]
+#[derive(Debug, Parser)]
 pub struct LikeOpt {
     /// Word
     word: String,
     /// No Color
-    #[structopt(long="no-color", parse(from_flag = std::ops::Not::not))]
+    #[arg(long = "no-color", action = clap::ArgAction::SetFalse)]
     color: bool,
     /// Take only n related entries
-    #[structopt(short, long)]
+    #[arg(short, long)]
     n: Option<usize>
 }
 
 
-#[derive(Debug, StructOpt)]
+#[derive(Debug, Parser)]
 pub struct LookupOpt {
     /// Word
     word: String,
     /// No Color
-    #[structopt(long="no-color", parse(from_flag = std::ops::Not::not))]
+    #[arg(long = "no-color", action = clap::ArgAction::SetFalse)]
     color: bool,
-    #[structopt(long="no-correction", parse(from_flag = std::ops::Not::not))]
+    #[arg(long = "no-correction", action = clap::ArgAction::SetFalse)]
     correction: bool,
     /// Take only n related entries
-    #[structopt(short, long)]
+    #[arg(short, long)]
     n: Option<usize>
 }
 
 
-#[derive(Debug, Default, StructOpt)]
+#[derive(Debug, Default, Parser)]
 pub struct ShellOpt {
     /// Prompt text
-    #[structopt(short, long, env="EITARO_PROMPT")]
+    #[arg(short, long, env = "EITARO_PROMPT")]
     prompt: Option<String>,
 }
 
 
 pub fn like<T: AsRef<Path>>(opt: LikeOpt, dictionary_path: &T) -> AppResultU {
     let mut dic = Dictionary::new(dictionary_path);
-    lookup_and_print(&mut dic, &opt.word, true, opt.color, opt.n, false, true)
+    lookup_and_print(&mut dic, &opt.word, true, opt.color, opt.n, false)
 }
 
 pub fn lookup<T: AsRef<Path>>(opt: LookupOpt, dictionary_path: &T) -> AppResultU {
     let mut dic = Dictionary::new(dictionary_path);
-    lookup_and_print(&mut dic, &opt.word, false, opt.color, opt.n, opt.correction, true)
+    lookup_and_print(&mut dic, &opt.word, false, opt.color, opt.n, opt.correction)
 }
 
 pub fn shell<T: AsRef<Path>>(opt: ShellOpt, dictionary_path: &T) -> AppResultU {
     let config = rustyline::config::Builder::new()
         .auto_add_history(true)
         .build();
-    let mut editor = rustyline::Editor::<()>::with_config(config);
+    let mut editor = rustyline::DefaultEditor::with_config(config)?;
     let history_path = get_history_path()?;
     if history_path.exists() {
         editor.load_history(&history_path)?;
@@ -81,7 +81,7 @@ pub fn shell<T: AsRef<Path>>(opt: ShellOpt, dictionary_path: &T) -> AppResultU {
                 if input.is_empty() {
                     continue;
                 }
-                lookup_and_print(&mut dic, input, false, true, None, true, true)?;
+                lookup_and_print(&mut dic, input, false, true, None, true)?;
                 let _ = append_history(input);
             },
             Err(rustyline::error::ReadlineError::Eof) => {
@@ -96,11 +96,11 @@ pub fn shell<T: AsRef<Path>>(opt: ShellOpt, dictionary_path: &T) -> AppResultU {
     Ok(())
 }
 
-fn lookup_and_print(dic: &mut Dictionary, word: &str, like: bool, color: bool, limit: Option<usize>, correction: bool, pager: bool) -> AppResultU {
+fn lookup_and_print(dic: &mut Dictionary, word: &str, like: bool, color: bool, limit: Option<usize>, correction: bool) -> AppResultU {
     let mut found = if like {
         dic.like(word.trim())
-    } else if word.starts_with('/') {
-        dic.search(word[1..].trim())
+    } else if let Some(word) = word.strip_prefix('/') {
+        dic.search(word.trim())
     } else {
         dic.get_smart(word.trim())
     }?;
@@ -120,7 +120,7 @@ fn lookup_and_print(dic: &mut Dictionary, word: &str, like: bool, color: bool, l
 
     if correction {
         if let Some(found) = untypo(dic, word)? {
-            return lookup_and_print(dic, &found, like, color, limit, false, pager);
+            return lookup_and_print(dic, &found, like, color, limit, false);
         }
     }
 
@@ -174,7 +174,7 @@ fn untypo(dic: &mut Dictionary, word: &str) -> AppResult<Option<String>> {
 
 fn append_history(line: &str) -> AppResultU {
     let path = get_history_path()?;
-    let mut file = OpenOptions::new().write(true).append(true).create(true).open(path)?;
+    let mut file = OpenOptions::new().append(true).create(true).open(path)?;
     writeln!(file, "{}", line)?;
     Ok(())
 }

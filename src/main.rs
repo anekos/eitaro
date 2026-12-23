@@ -5,11 +5,10 @@ use std::process::exit;
 #[macro_use]
 extern crate diesel;
 
-use failure::Fail;
-use structopt::StructOpt;
-use structopt::clap::AppSettings;
+use clap::{CommandFactory, Parser, Subcommand};
 
 #[macro_use] mod db;
+mod ansi;
 mod command;
 mod correction;
 mod delay;
@@ -27,18 +26,18 @@ use crate::errors::{AppError, AppResultU};
 
 
 
-#[derive(StructOpt, Debug)]
-#[structopt(name = "eitaro")]
+#[derive(Parser, Debug)]
+#[command(name = "eitaro", version, propagate_version = true)]
 pub struct Opt {
-    #[structopt(subcommand)]
+    #[command(subcommand)]
     pub command: Option<Command>,
     /// Dictionary name
-    #[structopt(short, long)]
+    #[arg(short, long)]
     pub dictionary: Option<String>
 }
 
-#[derive(StructOpt, Debug)]
-#[structopt(setting = AppSettings::InferSubcommands)]
+#[derive(Subcommand, Debug)]
+#[command(infer_subcommands = true)]
 pub enum Command {
     /// Analyze text (STDIN) using SVL
     Analyze(command::analyze::Opt),
@@ -47,7 +46,7 @@ pub enum Command {
     /// Generate completions script for this command
     Completions(command::completions::Opt),
     /// Access dictionary database using sqlite
-    #[structopt(alias = "db")]
+    #[command(alias = "db")]
     Database(command::database::Opt),
     /// Export the definitions for the given words (STDIN)
     Export(command::export::Opt),
@@ -58,7 +57,7 @@ pub enum Command {
     /// Lemmatize
     Lemmatize(command::lemmatize::Opt),
     /// Get word level (SVL)
-    #[structopt(alias = "lv")]
+    #[command(alias = "lv")]
     Level(command::level::Opt),
     /// Like
     Like(command::lookup::LikeOpt),
@@ -84,7 +83,7 @@ pub enum Command {
 fn _main() -> AppResultU {
     use self::Command::*;
 
-    let opt = Opt::from_args();
+    let opt = Opt::parse();
 
     let dict = opt.dictionary.as_ref().map(AsRef::as_ref);
     let dictionary_path: PathBuf = path::get_dictionary_path(dict).expect("Failed to get dictionary path");
@@ -97,7 +96,7 @@ fn _main() -> AppResultU {
             Build(opt) =>
                 command::builder::build_dictionary(opt, &dictionary_path),
             Completions(opt) =>
-                command::completions::generate(opt, Opt::clap()),
+                command::completions::generate(opt, Opt::command()),
             Database(opt) =>
                 command::database::shell(opt, &dictionary_path),
             Export(opt) =>
@@ -127,10 +126,10 @@ fn _main() -> AppResultU {
             Words(opt) =>
                 command::words::extract(opt, &dictionary_path),
         }
-    } else if let Some(Command::Shell(opt)) = Opt::from_iter(&["", "shell"]).command {
+    } else if let Some(Command::Shell(opt)) = Opt::parse_from(["", "shell"]).command {
         command::lookup::shell(opt, &dictionary_path)
     } else {
-        panic!("WTF: {:?}", Opt::from_iter(&["shell"]))
+        panic!("WTF: {:?}", Opt::parse_from(["shell"]))
     }
 }
 
@@ -145,17 +144,17 @@ fn main() {
         Err(err) => {
             if let AppError::Diesel(_) = err {
                 eprintln!("Please build dictionary before use. See `eitaro build --help`");
-                eprintln!("");
+                eprintln!();
             }
             print_error(&err);
         }
     }
 }
 
-fn print_error(mut fail: &dyn Fail) {
+fn print_error(mut fail: &dyn std::error::Error) {
     let mut message = fail.to_string();
 
-    while let Some(cause) = fail.cause() {
+    while let Some(cause) = fail.source() {
         message.push_str(&format!("\n\tcaused by: {}", cause));
         fail = cause;
     }

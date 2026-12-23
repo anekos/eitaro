@@ -1,12 +1,12 @@
 
-use structopt::StructOpt;
-use structopt::clap::{App, Shell};
+use clap::{Command, Parser};
+use clap_complete::{generate_to, Shell};
 
 use crate::errors::AppResultU;
 
 
 
-#[derive(Debug, StructOpt)]
+#[derive(Debug, Parser)]
 pub struct Opt {
     /// Shell
     shell: Shell,
@@ -15,7 +15,7 @@ pub struct Opt {
 }
 
 
-pub fn generate(opt: Opt, mut app: App) -> AppResultU {
-    app.gen_completions(env!("CARGO_PKG_NAME"), opt.shell, &opt.directory);
+pub fn generate(opt: Opt, mut app: Command) -> AppResultU {
+    generate_to(opt.shell, &mut app, env!("CARGO_PKG_NAME"), &opt.directory)?;
     Ok(())
 }

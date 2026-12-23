@@ -1,3 +1,4 @@
+#[allow(dead_code)]
 #[derive(Queryable)]
 pub struct Alias {
     pub id: i32,
@@ -5,6 +6,7 @@ pub struct Alias {
     pub target: String,
 }
 
+#[allow(dead_code)]
 #[derive(Queryable)]
 pub struct Definition {
     pub id: i32,
@@ -14,6 +16,7 @@ pub struct Definition {
     pub source: Option<String>,
 }
 
+#[allow(dead_code)]
 #[derive(Queryable)]
 pub struct Lemmatization {
     pub id: i32,

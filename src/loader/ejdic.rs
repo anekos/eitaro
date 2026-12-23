@@ -40,7 +40,7 @@ fn load_line(writer: &mut DictionaryWriter, line: &str) -> AppResultU {
         writer.define(key, parse_line(definition)?)?;
     }
     for alias in keys {
-        writer.alias(&alias.trim(), key, false)?;
+        writer.alias(alias.trim(), key, false)?;
     }
 
     Ok(())

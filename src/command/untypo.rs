@@ -1,7 +1,7 @@
 
 use std::path::Path;
 
-use structopt::StructOpt;
+use clap::Parser;
 
 use crate::dictionary::Dictionary;
 use crate::errors::AppResultU;
@@ -9,7 +9,7 @@ use crate::errors::AppResultU;
 
 
 
-#[derive(Debug, StructOpt)]
+#[derive(Debug, Parser)]
 pub struct Opt {
     word: String,
 }

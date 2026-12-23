@@ -1,13 +1,11 @@
 
 use std::io::Read;
 
-use encoding::DecoderTrap::Replace;
-use encoding::Encoding;
-use encoding::all::WINDOWS_31J;
+use encoding_rs::SHIFT_JIS;
 use if_let_return::if_let_some;
 
 use crate::dictionary::DictionaryWriter;
-use crate::errors::{AppError, AppResultU};
+use crate::errors::AppResultU;
 use crate::loader::Loader;
 use crate::parser::eijiro::parse_line;
 use crate::str_utils::{scan_words, WordType};
@@ -25,11 +23,11 @@ impl Loader for EijiroLoader {
         let _ = source.read_to_end(&mut buffer)?;
 
         println!("Encoding...");
-        let source = WINDOWS_31J.decode(&buffer, Replace).map_err(|_| AppError::Encoding("MS932"))?;
+        let (source, _, _) = SHIFT_JIS.decode(&buffer);
 
         for line in source.lines() {
-            if line.starts_with("■") {
-                load_line(writer, &line[3..])?;
+            if let Some(line) = line.strip_prefix('■') {
+                load_line(writer, line)?;
             }
         }
 
@@ -44,7 +42,7 @@ fn load_line(writer: &mut DictionaryWriter, line: &str) -> AppResultU {
         fn extract(writer: &mut DictionaryWriter, key: &str, right: &str, word_type: WordType, pattern: &str, for_lemmatization: bool) -> AppResultU {
             if let Some(found) = right.find(pattern) {
                 let right = &right[found + pattern.len()..];
-                let right = read_until_symbols(&right);
+                let right = read_until_symbols(right);
                 if !right.is_empty() {
                     for it in scan_words(word_type, right) {
                         writer.alias(&it, key, for_lemmatization)?;
@@ -54,7 +52,7 @@ fn load_line(writer: &mut DictionaryWriter, line: &str) -> AppResultU {
             Ok(())
         }
 
-        let right = right.replace('（', "").replace('）', "");
+        let right = right.replace(['（', '）'], "");
         extract(writer, key, &right, WordType::English, "【変化】", true)?;
         // cat-o'-nine-tails
         extract(writer, key, &right, WordType::English, "【同】", false)?;
@@ -83,7 +81,7 @@ fn load_line(writer: &mut DictionaryWriter, line: &str) -> AppResultU {
             right = &right[l + 15..];
             let mut n = "".to_owned();
             for c in right.chars() {
-                if c.is_digit(10) {
+                if c.is_ascii_digit() {
                     n.push(c);
                 } else {
                     break;
@@ -96,7 +94,7 @@ fn load_line(writer: &mut DictionaryWriter, line: &str) -> AppResultU {
     }
 
     fn parse(writer: &mut DictionaryWriter, key: &str, source: &str) -> AppResultU {
-        let parsed = parse_line(&source)?;
+        let parsed = parse_line(source)?;
 
         for it in &parsed {
             if let crate::dictionary::Text::Tag(t) = it {
@@ -116,9 +114,9 @@ fn load_line(writer: &mut DictionaryWriter, line: &str) -> AppResultU {
         let left = left.trim();
         let tag = extract_tag_name(&tag[1..(r - l)]);
 
-        extract_link(writer, left, &right)?;
-        extract_aliases(writer, left, &right)?;
-        extract_level(writer, left, &right)?;
+        extract_link(writer, left, right)?;
+        extract_aliases(writer, left, right)?;
+        extract_level(writer, left, right)?;
 
         let right = if let Some(tag) = tag {
             format!("{{{}}} {}", tag, right)
@@ -129,11 +127,11 @@ fn load_line(writer: &mut DictionaryWriter, line: &str) -> AppResultU {
         return parse(writer, left, &right);
     }
 
-    extract_link(writer, left, &right)?;
+    extract_link(writer, left, right)?;
     extract_aliases(writer, left, right)?;
-    extract_level(writer, left, &right)?;
+    extract_level(writer, left, right)?;
 
-    parse(writer, left, &right)
+    parse(writer, left, right)
 }
 
 

@@ -6,7 +6,7 @@ use std::io::{stdin, Read};
 use std::path::Path;
 
 use separator::Separatable;
-use structopt::StructOpt;
+use clap::Parser;
 
 use crate::dictionary::Dictionary;
 use crate::errors::{AppResult, AppResultU};
@@ -23,31 +23,31 @@ enum Level {
 
 struct LevelIter(Level);
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, StructOpt)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Parser)]
 pub struct Opt {
     /// All
-    #[structopt(short, long)]
+    #[arg(short, long)]
     pub all: bool,
     /// Count sentences and words
-    #[structopt(short, long)]
+    #[arg(short, long)]
     pub count: bool,
     /// Words in SVL
-    #[structopt(short = "s", long = "in-svl")]
+    #[arg(short = 's', long = "in-svl")]
     pub in_svl: bool,
     /// Words not in dictionary
-    #[structopt(short = "D", long = "not-in-dict")]
+    #[arg(short = 'D', long = "not-in-dict")]
     pub not_in_dictionary: bool,
     /// Words not in SVL
-    #[structopt(short = "S", long = "not-in-svl")]
+    #[arg(short = 'S', long = "not-in-svl")]
     pub not_in_svl: bool,
     /// Minimum count
-    #[structopt(short = "m", long = "minimum-count")]
+    #[arg(short = 'm', long = "minimum-count")]
     pub minimum_count: Option<usize>,
     /// Word stats using SVL
-    #[structopt(long = "stats")]
+    #[arg(long = "stats")]
     pub svl_stats: bool,
     /// Word usage ranking (without short or level 1 words)
-    #[structopt(short, long, name = "N")]
+    #[arg(short, long, value_name = "N")]
     pub usage: Option<usize>,
 }
 
@@ -87,17 +87,11 @@ pub fn analyze<T: AsRef<Path>>(mut opt: Opt, dictionary_path: &T) -> AppResultU 
     if opt.svl_stats || opt.all {
         analyze_svl(&common)?;
     }
-    if let Some(n) = opt.usage.or_else(|| if opt.all { Some(20) } else { None }) {
+    if let Some(n) = opt.usage.or(if opt.all { Some(20) } else { None }) {
         analyze_usage(&mut dic, &common, n)?;
     }
     if opt.in_svl || opt.all {
-        let is_leveled = |lv| {
-            if let Level::Leveled(_) = lv {
-                true
-            } else{
-                false
-            }
-        };
+        let is_leveled = |lv| matches!(lv, Level::Leveled(_));
         analyze_only_given_level(&common, "In SVL", is_leveled, opt.minimum_count)?;
     }
     if opt.not_in_svl || opt.all {
@@ -115,7 +109,7 @@ fn analyze_common(dic: &mut Dictionary, text: &str) -> AppResult<Common> {
     let mut words = HashMap::<&str, usize>::new();
 
     let chars = str_utils::simple_words_pattern();
-    for word in chars.find_iter(&text) {
+    for word in chars.find_iter(text) {
         let word: &str = word.into();
         let count = words.entry(word).or_default();
         *count += 1;

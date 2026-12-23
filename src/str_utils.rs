@@ -1,6 +1,5 @@
 
 use heck::SnakeCase;
-use kana::wide2ascii;
 use regex::Regex;
 
 
@@ -98,11 +97,21 @@ fn extract_patterns(s: &str, result: &mut Vec<String>) {
             extract_patterns(&format!("{}{}", &s[0..l], &s[r+1..]), result);
             extract_patterns(&format!("{}{}{}", &s[0..l], &s[l+1..r], &s[r+1..]), result);
         } else {
-            extract_patterns(&s[0..l].to_owned(), result);
+            extract_patterns(&s[0..l], result);
         }
     } else {
         result.push(s.to_owned());
     }
+}
+
+/// Convert full-width ASCII characters (U+FF01..=U+FF5E) into ASCII. [Ａ -> A]
+fn wide2ascii(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '\u{FF01}' ..= '\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+            _ => c,
+        })
+        .collect()
 }
 
 fn get_is_word_char(word_type: WordType) -> fn(char) -> bool {
@@ -122,6 +131,13 @@ fn is_word_char_katakana(c: char) -> bool {
 }
 
 
+
+#[cfg(test)]#[test]
+fn test_wide2ascii() {
+    assert_eq!(wide2ascii("＃＆Ｒｕｓｔ－１．６！"), "#&Rust-1.6!");
+    assert_eq!(wide2ascii("ｃａｔ　キャット\u{301C}"), "cat　キャット\u{301C}");
+    assert_eq!(wide2ascii("｀｛｝～"), "`{}~");
+}
 
 #[cfg(test)]#[test]
 fn test_scan_words() {

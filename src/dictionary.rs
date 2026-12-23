@@ -10,7 +10,7 @@ use if_let_return::if_let_some;
 use indexmap::indexset;
 use lazy_init::Lazy;
 use regex::Regex;
-use serde_derive::{Serialize, Deserialize};
+use serde::{Serialize, Deserialize};
 
 use crate::correction::Corrector;
 use crate::db::model::{Definition as ModelDef};
@@ -51,9 +51,8 @@ pub struct Entry {
     pub definitions: Vec<Definition>,
 }
 
-#[derive(Clone)]
 pub struct DictionaryWriter<'a> {
-    connection: &'a SqliteConnection,
+    connection: &'a mut SqliteConnection,
     source: Option<&'a str>,
 }
 
@@ -76,11 +75,11 @@ impl Dictionary {
         println!("Correcting...");
 
         let corrector = self.corrector.get_or_create(|| {
-            let connection = self.connect_db()?;
+            let mut connection = self.connect_db()?;
             let keys = diesel_query!(definitions [Q R] {
                 d::definitions
                     .select(d::term)
-                    .load::<String>(&connection)?
+                    .load::<String>(&mut connection)?
             });
             Ok(Corrector { keys: keys.into_iter().collect() })
         });
@@ -98,7 +97,7 @@ impl Dictionary {
 
     pub fn get_word<T: AsRef<Path>>(dictionary_path: &T, word: &str) -> Result<Option<Vec<Entry>>, AppError> {
         let mut dic = Dictionary::new(dictionary_path);
-        Ok(dic.get_smart(&word)?)
+        dic.get_smart(word)
     }
 
    pub fn get(&mut self, word: &str) -> AppResult<Option<Vec<Entry>>> {
@@ -109,23 +108,23 @@ impl Dictionary {
             Some(result)
         }
 
-        let connection = self.connect_db()?;
+        let mut connection = self.connect_db()?;
 
         let mut candidates = indexset!(word.to_owned());
         let mut result = vec![];
 
-        for stemmed in stem(&word) {
+        for stemmed in stem(word) {
             candidates.insert(stemmed);
         }
 
-        if let Some(aliases) = lookup_unaliased(&connection, word)? {
+        if let Some(aliases) = lookup_unaliased(&mut connection, word)? {
             for alias in aliases.split('\n') {
                 candidates.insert(alias.to_owned());
             }
         }
 
         for candidate in &candidates {
-            if let Some(entry) = lookup_entry(&connection, candidate)? {
+            if let Some(entry) = lookup_entry(&mut connection, candidate)? {
                 result.push(entry);
             }
         }
@@ -134,7 +133,7 @@ impl Dictionary {
    }
 
    pub fn get_level(&mut self, word: &str) -> AppResult<Option<u8>> {
-       fn get_level(connection: &SqliteConnection, word: &str) -> AppResult<Option<u8>> {
+       fn get_level(connection: &mut SqliteConnection, word: &str) -> AppResult<Option<u8>> {
            diesel_query!(levels [Q E R O] {
                let found = d::levels
                    .filter(d::term.eq(word))
@@ -146,28 +145,28 @@ impl Dictionary {
            })
        }
 
-       let connection = self.connect_db()?;
+       let mut connection = self.connect_db()?;
 
-       let found = get_level(&connection, word)?;
+       let found = get_level(&mut connection, word)?;
        if found.is_some() {
            return Ok(found)
        }
 
-       let lemmed = lemmatize(&connection, word)?;
-       get_level(&connection, &lemmed)
+       let lemmed = lemmatize(&mut connection, word)?;
+       get_level(&mut connection, &lemmed)
    }
 
    pub fn get_smart(&mut self, word: &str) -> Result<Option<Vec<Entry>>, AppError> {
         if_let_some!(fixed = fix_word(word), Ok(None));
 
         for shortened in shorten(&fixed) {
-            let mut result = self.get_similars(&shortened)?;
+            let mut result = self.get_similars(shortened)?;
             if let Some(result) = result.as_mut() {
                 return Ok(Some(result.unique()))
             }
         }
 
-        let uncased = uncase(&word);
+        let uncased = uncase(word);
         if uncased != word {
             if let Some(result) = self.get_smart(&uncased)? {
                 return Ok(Some(result))
@@ -188,29 +187,29 @@ impl Dictionary {
     }
 
     pub fn keys(&mut self) -> AppResult<Vec<String>> {
-        let connection = self.connect_db()?;
+        let mut connection = self.connect_db()?;
         let keys = diesel_query!(definitions [Q R] {
             d::definitions
                 .select(d::term)
-                .load::<String>(&connection)?
+                .load::<String>(&mut connection)?
         });
 
         Ok(keys)
     }
 
     pub fn lemmatize(&mut self, word: &str) -> AppResult<String> {
-        let connection = self.connect_db()?;
-        lemmatize(&connection, word)
+        let mut connection = self.connect_db()?;
+        lemmatize(&mut connection, word)
     }
 
     pub fn like(&self, query: &str) -> AppResult<Option<Vec<Entry>>> {
-        let connection = self.connect_db()?;
+        let mut connection = self.connect_db()?;
 
         let found: Vec<ModelDef> = diesel_query!(definitions, Definition [Q R T] {
             d::definitions.
                 filter(d::term.like(query))
                 .order((d::term, d::id))
-                .load::<Definition>(&connection)?
+                .load::<Definition>(&mut connection)?
         });
 
         if found.is_empty() {
@@ -221,7 +220,7 @@ impl Dictionary {
     }
 
     pub fn search(&self, query: &str) -> AppResult<Option<Vec<Entry>>> {
-        let connection = self.connect_db()?;
+        let mut connection = self.connect_db()?;
 
         let found = diesel_query!(definitions, Definition [B E Q R T] {
             use diesel::BoxableExpression;
@@ -236,7 +235,7 @@ impl Dictionary {
             d::definitions.
                 filter(q)
                 .order((d::term, d::id))
-                .load::<Definition>(&connection)?
+                .load::<Definition>(&mut connection)?
         });
 
         Ok(Some(compact_definitions(found)?))
@@ -247,26 +246,26 @@ impl Dictionary {
             std::fs::remove_file(&self.path)?;
         }
 
-        let connection = self.connect_db()?;
+        let mut connection = self.connect_db()?;
 
         diesel_query!([R] {
             for sql in include_str!("../migrations.sql").split(';') {
-                diesel::sql_query(sql).execute(&connection)?;
+                diesel::sql_query(sql).execute(&mut connection)?;
             }
         });
 
-        connection.transaction::<_, AppError, _>(|| {
+        connection.transaction::<_, AppError, _>(|connection| {
             use crate::db::schema;
             use diesel::RunQueryDsl;
 
-            diesel::delete(schema::aliases::dsl::aliases).execute(&connection)?;
-            diesel::delete(schema::definitions::dsl::definitions).execute(&connection)?;
-            diesel::delete(schema::lemmatizations::dsl::lemmatizations).execute(&connection)?;
-            diesel::delete(schema::levels::dsl::levels).execute(&connection)?;
+            diesel::delete(schema::aliases::dsl::aliases).execute(connection)?;
+            diesel::delete(schema::definitions::dsl::definitions).execute(connection)?;
+            diesel::delete(schema::lemmatizations::dsl::lemmatizations).execute(connection)?;
+            diesel::delete(schema::levels::dsl::levels).execute(connection)?;
 
-            let mut writer = DictionaryWriter::new(&connection, None);
+            let mut writer = DictionaryWriter::new(connection, None);
             f(&mut writer)?;
-            stat(&connection)
+            stat(connection)
         })
     }
 
@@ -305,7 +304,7 @@ impl Dictionary {
     }
 
     pub fn wordle_words(&self, min: u8, max: u8) -> AppResult<Vec<String>> {
-        let connection = self.connect_db()?;
+        let mut connection = self.connect_db()?;
 
         let found = diesel_query!(levels [E Q R T] {
             d::levels
@@ -313,7 +312,7 @@ impl Dictionary {
                 .filter(d::level.le(i32::from(max)))
                 .filter(d::term.like("_____"))
                 .select(d::term)
-                .load::<String>(&connection)?
+                .load::<String>(&mut connection)?
         });
 
         Ok(found)
@@ -349,7 +348,7 @@ fn compact_definitions(defs: Vec<ModelDef>) -> AppResult<Vec<Entry>> {
     Ok(result)
 }
 
-fn lemmatize(connection: &SqliteConnection, word: &str) -> AppResult<String> {
+fn lemmatize(connection: &mut SqliteConnection, word: &str) -> AppResult<String> {
     let mut lemmed = word.to_owned();
     let mut path = HashSet::<String>::new();
 
@@ -373,7 +372,7 @@ fn lemmatize(connection: &SqliteConnection, word: &str) -> AppResult<String> {
     Ok(lemmed.to_owned())
 }
 
-fn lookup_entry(connection: &SqliteConnection, word: &str) -> AppResult<Option<Entry>> {
+fn lookup_entry(connection: &mut SqliteConnection, word: &str) -> AppResult<Option<Entry>> {
     let found = diesel_query!(definitions, Definition [Q E R] {
         d::definitions
             .filter(d::term.eq(word))
@@ -392,29 +391,29 @@ fn lookup_entry(connection: &SqliteConnection, word: &str) -> AppResult<Option<E
     }))
 }
 
-fn lookup_lemmatized(connection: &SqliteConnection, word: &str) -> AppResult<Option<String>> {
+fn lookup_lemmatized(connection: &mut SqliteConnection, word: &str) -> AppResult<Option<String>> {
     diesel_query!(lemmatizations, Lemmatization [Q E R] {
         let found = d::lemmatizations
             .filter(d::source.eq(word))
             .limit(1)
             .load::<Lemmatization>(connection)?;
 
-        Ok(found.get(0).map(|it| it.target.to_owned()))
+        Ok(found.first().map(|it| it.target.to_owned()))
     })
 }
 
-fn lookup_unaliased(connection: &SqliteConnection, word: &str) -> AppResult<Option<String>> {
+fn lookup_unaliased(connection: &mut SqliteConnection, word: &str) -> AppResult<Option<String>> {
     diesel_query!(aliases, Alias [Q E R] {
         let found = d::aliases
             .filter(d::source.eq(word))
             .limit(1)
             .load::<Alias>(connection)?;
 
-        Ok(found.get(0).map(|it| it.target.to_owned()))
+        Ok(found.first().map(|it| it.target.to_owned()))
     })
 }
 
-fn stat(connection: &SqliteConnection) -> AppResult<Stat> {
+fn stat(connection: &mut SqliteConnection) -> AppResult<Stat> {
     // FIXME
     let words = diesel_query!(definitions [Q R] {
         d::definitions
@@ -468,16 +467,16 @@ fn stem(word: &str) -> Vec<String> {
 
 
 impl<'a> DictionaryWriter<'a> {
-    fn new(connection: &'a SqliteConnection, source: Option<&'a str>) -> Self {
+    fn new(connection: &'a mut SqliteConnection, source: Option<&'a str>) -> Self {
         DictionaryWriter {
             connection,
             source
         }
     }
 
-    pub fn with_source(self, source: Option<&'a str>) -> Self {
+    pub fn with_source<'b>(&'b mut self, source: Option<&'b str>) -> DictionaryWriter<'b> {
         DictionaryWriter {
-            connection: self.connection,
+            connection: &mut *self.connection,
             source,
         }
     }

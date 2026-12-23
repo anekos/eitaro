@@ -2,7 +2,7 @@
 use std::io::{Error as IOError, Write};
 use std::sync::mpsc::Receiver;
 
-use deco::{dprintln, dwrite, dwriteln};
+use crate::ansi::*;
 
 use crate::dictionary::{Entry, Text};
 use crate::errors::AppResultU;
@@ -23,24 +23,24 @@ pub fn main(rx: Receiver<Option<Vec<Entry>>>) -> AppResultU {
 
 pub fn print(entries: Vec<Entry>) -> AppResultU {
     fn color_key<W: Write>(out: &mut W, key: &str) -> Result<(), IOError> {
-        dwriteln!(out, [black on_yellow bold "{}" !] key)
+        writeln!(out, "{}", paint(&[BLACK, ON_YELLOW, BOLD], key))
     }
 
     fn color<W: Write>(out: &mut W, text: &Text) -> Result<(), IOError> {
         use self::Text::*;
 
         match text {
-            Annot(s) => dwrite!(out, [yellow "{}" !] s),
-            Class(s) => dwrite!(out, [blue "{}" !] s),
-            Countability(c) => dwrite!(out, [yellow bold "{}" !] c),
-            Definition(s) => dwrite!(out, [white bold "{}" !] s),
-            Error(s) => dwrite!(out, [red bold "{}" !] s),
-            Etymology(s) => dwrite!(out, [magenta bold "語源" ! " {}"] s),
-            Example(s) => dwrite!(out, [green "{}" !] s),
-            Information(s) => dwrite!(out, [cyan "{}" !] s),
+            Annot(s) => write!(out, "{}", paint(&[YELLOW], s)),
+            Class(s) => write!(out, "{}", paint(&[BLUE], s)),
+            Countability(c) => write!(out, "{}", paint(&[YELLOW, BOLD], c)),
+            Definition(s) => write!(out, "{}", paint(&[WHITE, BOLD], s)),
+            Error(s) => write!(out, "{}", paint(&[RED, BOLD], s)),
+            Etymology(s) => write!(out, "{} {}", paint(&[MAGENTA, BOLD], "語源"), s),
+            Example(s) => write!(out, "{}", paint(&[GREEN], s)),
+            Information(s) => write!(out, "{}", paint(&[CYAN], s)),
             Note(s) => write!(out, "{}", s),
-            Tag(s) => dwrite!(out, [red bold "{}" !] s),
-            Word(s) => color_key(out, &s),
+            Tag(s) => write!(out, "{}", paint(&[RED, BOLD], s)),
+            Word(s) => color_key(out, s),
         }
     }
 
@@ -62,5 +62,5 @@ pub fn print(entries: Vec<Entry>) -> AppResultU {
 }
 
 pub fn print_not_found() {
-    dprintln!([black on_red "{}" !] "Not Found");
+    println!("{}", paint(&[BLACK, ON_RED], "Not Found"));
 }

@@ -1,22 +1,22 @@
 use std::path::Path;
 
-use deco::{dprint, dprintln};
+use crate::ansi::*;
 use rand::seq::SliceRandom;
 use rand::thread_rng;
 use rustyline;
-use structopt::StructOpt;
+use clap::Parser;
 
 use crate::dictionary::Dictionary;
 use crate::errors::AppResultU;
 
 
-#[derive(Debug, StructOpt)]
+#[derive(Debug, Parser)]
 pub struct Opt {
     /// Minimum level (1 to 10)
-    #[structopt(long = "min")]
+    #[arg(long = "min")]
     min: Option<u8>,
     /// Maximum level
-    #[structopt(long = "max")]
+    #[arg(long = "max")]
     max: Option<u8>,
 }
 
@@ -31,12 +31,12 @@ pub fn play<T: AsRef<Path>>(opt: Opt, dictionary_path: &T) -> AppResultU {
     help();
 
     let config = rustyline::config::Builder::new().build();
-    let mut editor = rustyline::Editor::<()>::with_config(config);
+    let mut editor = rustyline::DefaultEditor::with_config(config)?;
 
     loop {
         match editor.readline(&format!("{}/{}❔ ", round, 6)) {
             Ok(ref input) => {
-                match show_hints(&correct, input) {
+                match show_hints(correct, input) {
                     Ok(ok) => {
                         if ok {
                             correct = words.choose(&mut rng).unwrap();
@@ -66,9 +66,9 @@ pub fn play<T: AsRef<Path>>(opt: Opt, dictionary_path: &T) -> AppResultU {
 
 
 fn help() {
-    dprintln!([on_yellow bold "w" on_black "eary" ! "\n  The letter W is in the word and in the correct spot."]);
-    dprintln!([bold on_black "p" on_red "i" on_black "lls" ! "\n  The letter I is in the word but in the wrong spot."]);
-    dprintln!([bold "vag" on_black "u" ! bold "e" ! "\n  The letter U is not in the word in any spot."]);
+    println!("{}{}w{}eary{}\n  The letter W is in the word and in the correct spot.", ON_YELLOW, BOLD, ON_BLACK, RESET);
+    println!("{}{}p{}i{}lls{}\n  The letter I is in the word but in the wrong spot.", BOLD, ON_BLACK, ON_RED, ON_BLACK, RESET);
+    println!("{}vag{}u{}{}e{}\n  The letter U is not in the word in any spot.", BOLD, ON_BLACK, RESET, BOLD, RESET);
 }
 
 
@@ -94,11 +94,11 @@ fn show_hints(correct: &str, input: &str) -> Result<bool, &'static str> {
         let i = is.next().unwrap();
 
         if c == i {
-            dprint!([on_yellow bold "{}" !] i);
+            print!("{}", paint(&[ON_YELLOW, BOLD], i));
         } else if correct.find(i).is_some() {
-            dprint!([on_red bold "{}" !] i);
+            print!("{}", paint(&[ON_RED, BOLD], i));
         } else {
-            dprint!([on_black bold "{}" !] i);
+            print!("{}", paint(&[ON_BLACK, BOLD], i));
         }
     }
     println!();

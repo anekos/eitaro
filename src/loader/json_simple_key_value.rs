@@ -1,7 +1,7 @@
 
 use std::io::Read;
 
-use json::{parse, JsonValue};
+use serde_json::Value;
 use regex::Regex;
 
 use crate::dictionary::{DictionaryWriter, Text};
@@ -23,11 +23,10 @@ impl Loader for JsonSimpleKeyValueLoader {
 
         let mut buffer: String = "".to_owned();
         source.read_to_string(&mut buffer)?;
-        if let Ok(JsonValue::Object(obj)) = parse(&buffer) {
+        if let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(&buffer) {
             for (term, def) in obj.iter() {
                 let def = match def {
-                    JsonValue::String(def) => def,
-                    JsonValue::Short(def) => def.as_str(),
+                    Value::String(def) => def.as_str(),
                     _ => return Err(AppError::DictionaryFormat(JsonSimpleKeyValue, "Invalid type")),
                 };
 
@@ -35,11 +34,11 @@ impl Loader for JsonSimpleKeyValueLoader {
                 for m in number.find_iter(def) {
                     let start = m.start();
                     if 0 < (start - left) {
-                        writer.define(&term, text(&def[left .. start]))?;
+                        writer.define(term, text(&def[left .. start]))?;
                     }
                     left = start;
                 }
-                writer.define(&term, text(&def[left ..]))?;
+                writer.define(term, text(&def[left ..]))?;
             }
         }
         Ok(())

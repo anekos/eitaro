@@ -39,7 +39,7 @@ pub fn print(entries: Vec<Entry>) -> AppResultU {
     let mut out = BufWriter::new(out);
 
     for entry in entries {
-        writeln!(out, "*{}*", &entry.key)?;
+        writeln!(out, "*{}*", entry.key)?;
         for definition in &entry.definitions {
             for (index, text) in definition.content.iter().enumerate() {
                 if 0 < index {

@@ -1,12 +1,10 @@
 
 use std::io::Read;
 
-use encoding::DecoderTrap::Replace;
-use encoding::Encoding;
-use encoding::all::WINDOWS_31J;
+use encoding_rs::SHIFT_JIS;
 
 use crate::dictionary::DictionaryWriter;
-use crate::errors::{AppError, AppResultU};
+use crate::errors::AppResultU;
 use crate::loader::Loader;
 use crate::parser::gene::parse_line;
 
@@ -23,7 +21,7 @@ impl Loader for GeneLoader {
         let _ = source.read_to_end(&mut buffer)?;
 
         println!("Encoding...");
-        let source = WINDOWS_31J.decode(&buffer, Replace).map_err(|_| AppError::Encoding("MS932"))?;
+        let (source, _, _) = SHIFT_JIS.decode(&buffer);
 
         let mut key_buffer = None;
 

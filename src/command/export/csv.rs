@@ -15,7 +15,7 @@ impl Exporter for CsvExporter {
         let mut out = csv::Writer::from_writer(out);
 
         for word in words {
-            if let Some(entries) = dictionary.get(&word)? {
+            if let Some(entries) = dictionary.get(word)? {
                 let mut buf = "".to_owned();
 
                 'outer: for entry in entries {
@@ -36,7 +36,7 @@ impl Exporter for CsvExporter {
                     }
                 }
 
-                out.write_record(&[word, buf.as_str()])?;
+                out.write_record([word, buf.as_str()])?;
             } else {
                 eprintln!("Definition not found: {}", word);
             }

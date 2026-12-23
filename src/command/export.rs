@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader, BufWriter, Read, stdin, stdout, Write};
 use std::path::Path;
 
 use regex::Regex;
-use structopt::StructOpt;
+use clap::Parser;
 
 pub mod csv;
 
@@ -13,10 +13,10 @@ use crate::str_utils;
 
 
 
-#[derive(Debug, StructOpt)]
+#[derive(Debug, Parser)]
 pub struct Opt {
     /// Extract words from input as text
-    #[structopt(short = "t", long = "as-text")]
+    #[arg(short = 't', long = "as-text")]
     as_text: bool,
 }
 

@@ -7,61 +7,55 @@ use std::thread::{self, sleep};
 use std::time::Duration;
 
 use closet::clone_army;
-use gdk::{DisplayExt, EventMask};
+use gdk::EventMask;
+use glib::Propagation;
 use glib::markup_escape_text;
 use gtk::prelude::*;
 use gtk::{CssProvider, ScrolledWindow, self, StyleContext};
-use structopt::StructOpt;
+use clap::Parser;
 
 use crate::delay::Delay;
 use crate::dictionary::{Definition, Dictionary, Entry, Text};
 
 
 
-#[derive(StructOpt, Debug)]
-#[structopt(name = "server-gui")]
+#[derive(Parser, Debug)]
+#[command(name = "server-gui")]
 pub struct Opt {
     /// Font name
-    #[structopt(short = "f", long = "font-name")]
+    #[arg(short = 'f', long = "font-name")]
     pub font_name: Option<String>,
     /// Font size
-    #[structopt(short = "s", long = "font-size")]
+    #[arg(short = 's', long = "font-size")]
     pub font_size: Option<f64>,
     /// Window Role
-    #[structopt(short = "r", long = "role")]
+    #[arg(short = 'r', long = "role")]
     pub role: Option<String>,
 }
 
 
 pub fn main(tx: SyncSender<Option<Vec<Entry>>>, rx: Receiver<Option<Vec<Entry>>>, opt: Opt, dictionary_path: PathBuf) {
-    // Workaround - https://github.com/gtk-rs/gtk/issues/405#issuecomment-261809506
-    // gtk::init().unwrap();
-    unsafe {
-        use std::ptr;
-        use gtk_sys::gtk_init;
-        let mut argc = 0;
-        gtk_init(&mut argc, ptr::null_mut());
-        gtk::set_initialized();
-    }
+    // WM_CLASS = ("eitaro", "eitaro")
+    glib::set_prgname(Some("eitaro"));
+    gtk::init().unwrap();
+    gdk::set_program_class("eitaro");
 
     let window = gtk::Window::new(gtk::WindowType::Toplevel);
-    WidgetExt::set_name(&window, "application");
+    window.set_widget_name("application");
     window.set_title("eitaro");
-    window.set_role(opt.role.as_ref().map(String::as_str).unwrap_or("eitaro"));
-    #[allow(deprecated)]
-    window.set_wmclass("eitaro", "eitaro");
+    window.set_role(opt.role.as_deref().unwrap_or("eitaro"));
     window.set_border_width(0);
     // window.set_position(gtk::WindowPosition::Center);
-    window.add_events(EventMask::SCROLL_MASK.bits() as i32);
+    window.add_events(EventMask::SCROLL_MASK);
 
-    let scroller = ScrolledWindow::new(None, None);
-    WidgetExt::set_name(&scroller, "scroller");
+    let scroller = ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
+    scroller.set_widget_name("scroller");
     window.add(&scroller);
 
     let vbox = gtk::Box::new(gtk::Orientation::Vertical, 2);
 
     let label = gtk::Label::new(None);
-    WidgetExt::set_name(&label, "label");
+    label.set_widget_name("label");
     label.set_line_wrap(true);
     label.set_selectable(true);
     vbox.pack_end(&label, true, true, 0);
@@ -71,8 +65,8 @@ pub fn main(tx: SyncSender<Option<Vec<Entry>>>, rx: Receiver<Option<Vec<Entry>>>
 
     scroller.add(&vbox);
 
-    let display = window.get_display().unwrap();
-    let screen = display.get_default_screen();
+    let display = WidgetExt::display(&window);
+    let screen = display.default_screen();
     let css_provider = CssProvider::new();
     StyleContext::add_provider_for_screen(&screen, &css_provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 
@@ -92,17 +86,15 @@ pub fn main(tx: SyncSender<Option<Vec<Entry>>>, rx: Receiver<Option<Vec<Entry>>>
             gtk::main_iteration();
         }
 
-        for entries in rx.try_iter() {
-            if let Some(entries) = entries {
-                let mut content = format!(r#"<span font="{}""#, font_size);
-                if let Some(font_name) = &opt.font_name {
-                    write!(content, r#"face="{}""#, font_name).unwrap();
-                }
-                write!(content, ">").unwrap();
-                markup_entries(&mut content, &entries);
-                write!(content, "</span>").unwrap();
-                label.set_markup(&content);
+        for entries in rx.try_iter().flatten() {
+            let mut content = format!(r#"<span font="{}""#, font_size);
+            if let Some(font_name) = &opt.font_name {
+                write!(content, r#"face="{}""#, font_name).unwrap();
             }
+            write!(content, ">").unwrap();
+            markup_entries(&mut content, &entries);
+            write!(content, "</span>").unwrap();
+            label.set_markup(&content);
         }
 
         sleep(Duration::from_millis(1));
@@ -171,8 +163,8 @@ fn connect_events(window: gtk::Window, scroller: &gtk::ScrolledWindow, entry: gt
     });
 
     entry.connect_key_press_event(clone_army!([window, scroller] move |entry, ev| {
-        let empty = entry.get_text().map(|it| it.is_empty()).unwrap_or(true);
-        let key = to_key_string(&ev);
+        let empty = entry.text().is_empty();
+        let key = to_key_string(ev);
         match &*key {
             "Return" | "Escape" => {
                 if empty {
@@ -181,58 +173,56 @@ fn connect_events(window: gtk::Window, scroller: &gtk::ScrolledWindow, entry: gt
                 } else {
                     entry.set_text("");
                 }
-                return Inhibit(true);
+                return Propagation::Stop;
             },
             _ => (),
         }
-        Inhibit(false)
+        Propagation::Proceed
     }));
 
     entry.connect_key_release_event(move |entry, _| {
-        if let Some(query) = entry.get_text() {
-            if query.is_empty() {
-                return Inhibit(false);
-            }
-            if let Ok(entries) = Dictionary::get_word(&dictionary_path, &query) {
-                thread::spawn(clone_army!([tx, delay] move || {
-                    if delay.wait() {
-                        tx.send(entries).unwrap()
-                    }
-                }));
-            }
+        let query = entry.text();
+        if query.is_empty() {
+            return Propagation::Proceed;
         }
-        Inhibit(false)
+        if let Ok(entries) = Dictionary::get_word(&dictionary_path, &query) {
+            thread::spawn(clone_army!([tx, delay] move || {
+                if delay.wait() {
+                    tx.send(entries).unwrap()
+                }
+            }));
+        }
+        Propagation::Proceed
     });
 
     scroller.connect_delete_event(|_, _| exit(0));
 
     scroller.connect_key_press_event(clone_army!([entry] move |scroller, ev| {
-        let key = to_key_string(&ev);
+        let key = to_key_string(ev);
         match &*key {
             "q" | "Escape" => exit(0),
-            "j" | "Down" => scroll(&scroller, false),
-            "k" | "Up" => scroll(&scroller, true),
+            "j" | "Down" => scroll(scroller, false),
+            "k" | "Up" => scroll(scroller, true),
             "slash" => {
                 window.set_focus(Some(&entry));
                 entry.show();
             },
             _ => (),
         }
-        Inhibit(false)
+        Propagation::Proceed
     }));
 }
 
 fn scroll(window: &ScrolledWindow, up: bool) {
-    if let Some(adj) = window.get_vadjustment() {
-        let mut page_size = adj.get_page_size();
-        if up {
-            page_size *= -1.0;
-        }
-        adj.set_value(page_size + adj.get_value());
+    let adj = window.vadjustment();
+    let mut page_size = adj.page_size();
+    if up {
+        page_size *= -1.0;
     }
+    adj.set_value(page_size + adj.value());
 }
 
 fn to_key_string(ev: &gdk::EventKey) -> String {
-    let keyval = ev.as_ref().keyval;
-    gdk::keyval_name(keyval).unwrap_or_else(|| format!("{}", keyval))
+    let keyval = ev.keyval();
+    keyval.name().map(|it| it.to_string()).unwrap_or_else(|| format!("{}", *keyval))
 }

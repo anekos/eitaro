@@ -2,15 +2,14 @@
 use std::io::{BufWriter, Error as IOError, stdout, Write};
 use std::path::Path;
 
-use askama_escape::{escape, Html};
-use structopt::StructOpt;
+use clap::Parser;
 
 use crate::dictionary::{Dictionary, Entry, Text};
 use crate::errors::AppError;
 
 
 
-#[derive(Debug, StructOpt)]
+#[derive(Debug, Parser)]
 pub struct Opt {
     /// Word
     word: String,
@@ -25,7 +24,7 @@ pub fn lookup<T: AsRef<Path>>(opt: Opt, dictionary_path: &T) -> Result<(), AppEr
 
 fn print(entries: Vec<Entry>) -> Result<(), AppError> {
     fn span<W: Write>(out: &mut W, name: &'static str, text: &str) -> Result<(), IOError> {
-        write!(out, "<span class=\"eitaro-definition eitaro-def-{}\">{}</span>", name, escape(text, Html))
+        write!(out, "<span class=\"eitaro-definition eitaro-def-{}\">{}</span>", name, escape(text))
     }
 
     fn color_key<W: Write>(out: &mut W, key: &str) -> Result<(), IOError> {
@@ -46,7 +45,7 @@ fn print(entries: Vec<Entry>) -> Result<(), AppError> {
             Information(s) => span(out, "information", s),
             Note(s) => span(out, "note", s),
             Tag(s) => span(out, "tag", s),
-            Word(s) => color_key(out, &s),
+            Word(s) => color_key(out, s),
         }
     }
 
@@ -55,7 +54,7 @@ fn print(entries: Vec<Entry>) -> Result<(), AppError> {
     let mut out = BufWriter::new(out);
 
     for entry in entries {
-        writeln!(out, "<h1 class=\"eitaro-term\">{}</h1>", escape(&entry.key, Html))?;
+        writeln!(out, "<h1 class=\"eitaro-term\">{}</h1>", escape(&entry.key))?;
 
         writeln!(out, "<ol>")?;
 
@@ -74,4 +73,29 @@ fn print(entries: Vec<Entry>) -> Result<(), AppError> {
     }
 
     Ok(())
+}
+
+
+/// Escape text for HTML (Same rules as askama_escape 0.2)
+fn escape(s: &str) -> String {
+    let mut result = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '<' => result.push_str("&lt;"),
+            '>' => result.push_str("&gt;"),
+            '&' => result.push_str("&amp;"),
+            '"' => result.push_str("&quot;"),
+            '\'' => result.push_str("&#x27;"),
+            '/' => result.push_str("&#x2f;"),
+            c => result.push(c),
+        }
+    }
+    result
+}
+
+#[cfg(test)]#[test]
+fn test_escape() {
+    assert_eq!(escape("<&>"), "&lt;&amp;&gt;");
+    assert_eq!(escape("cat-o'-nine-tails"), "cat-o&#x27;-nine-tails");
+    assert_eq!(escape("\"a/b\" 猫"), "&quot;a&#x2f;b&quot; 猫");
 }

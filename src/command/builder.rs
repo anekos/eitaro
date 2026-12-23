@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use regex::Regex;
 use separator::Separatable;
-use structopt::StructOpt;
+use clap::Parser;
 use shellexpand;
 
 use crate::dictionary::Dictionary;
@@ -15,7 +15,7 @@ use crate::loader::{csv, eijiro, ejdic, gene, json_simple_key_value, Loader};
 use crate::types::DictionaryFormat;
 
 
-#[derive(StructOpt, Debug)]
+#[derive(Parser, Debug)]
 pub struct Opt {
     /// Dictionary files
     files: Vec<PathBuf>,
@@ -34,7 +34,7 @@ pub fn build_dictionary<T: AsRef<Path>>(opt: Opt, dictionary_path: &T) -> Result
             println!("[{} ({})]", file, source.unwrap_or("-"));
             let format = guess(&file.as_ref())?;
             let mut file = File::open(file.as_ref())?;
-            let mut writer = writer.clone().with_source(source);
+            let mut writer = writer.with_source(source);
             match format {
                 Csv => csv::CsvLoader::default().load(&mut file, &mut writer)?,
                 Eijiro => eijiro::EijiroLoader::default().load(&mut file, &mut writer)?,

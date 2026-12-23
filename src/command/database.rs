@@ -3,13 +3,13 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 
-use structopt::StructOpt;
+use clap::Parser;
 
 use crate::errors::{AppError, AppResultU};
 
 
 
-#[derive(Debug, Default, Eq, PartialEq, StructOpt)]
+#[derive(Debug, Default, Eq, PartialEq, Parser)]
 pub struct Opt {
     /// Command line arguments for sqlite3
     args: Vec<String>,
@@ -18,12 +18,12 @@ pub struct Opt {
 
 pub fn shell<T: AsRef<Path>>(opt: Opt, path: &T) -> AppResultU {
     let path = path.as_ref().to_str().ok_or(AppError::Unexpect("Invalid path string"))?;
-    Command::new("sqlite3")
-        .arg(&path)
+    let error = Command::new("sqlite3")
+        .arg(path)
         .args(&opt.args)
         .exec();
 
-    Ok(())
+    Err(error.into())
 }
 
 
