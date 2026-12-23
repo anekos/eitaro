@@ -6,13 +6,14 @@ use std::sync::mpsc::{SyncSender, Receiver};
 use std::thread::{self, sleep};
 use std::time::Duration;
 
-use closet::clone_army;
-use gdk::EventMask;
-use glib::Propagation;
-use glib::markup_escape_text;
-use gtk::prelude::*;
-use gtk::{CssProvider, ScrolledWindow, self, StyleContext};
 use clap::Parser;
+use closet::clone_army;
+use gdk4_x11::{X11Display, X11Surface};
+use gtk::gdk;
+use gtk::glib::{self, markup_escape_text, Propagation};
+use gtk::glib::translate::IntoGlib;
+use gtk::prelude::*;
+use gtk::{CssProvider, EventControllerKey, PropagationPhase, ScrolledWindow};
 
 use crate::delay::Delay;
 use crate::dictionary::{Definition, Dictionary, Entry, Text};
@@ -28,7 +29,7 @@ pub struct Opt {
     /// Font size
     #[arg(short = 's', long = "font-size")]
     pub font_size: Option<f64>,
-    /// Window Role
+    /// Window Role (X11 only)
     #[arg(short = 'r', long = "role")]
     pub role: Option<String>,
 }
@@ -38,53 +39,59 @@ pub fn main(tx: SyncSender<Option<Vec<Entry>>>, rx: Receiver<Option<Vec<Entry>>>
     // WM_CLASS = ("eitaro", "eitaro")
     glib::set_prgname(Some("eitaro"));
     gtk::init().unwrap();
-    gdk::set_program_class("eitaro");
 
-    let window = gtk::Window::new(gtk::WindowType::Toplevel);
+    let display = gdk::Display::default().expect("Failed to open display");
+    if let Some(display) = display.downcast_ref::<X11Display>() {
+        display.set_program_class("eitaro");
+    }
+
+    let window = gtk::Window::new();
     window.set_widget_name("application");
-    window.set_title("eitaro");
-    window.set_role(opt.role.as_deref().unwrap_or("eitaro"));
-    window.set_border_width(0);
-    // window.set_position(gtk::WindowPosition::Center);
-    window.add_events(EventMask::SCROLL_MASK);
+    window.set_title(Some("eitaro"));
 
-    let scroller = ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
+    // GTK4 has no `set_role`, so set WM_WINDOW_ROLE directly on X11
+    let role = opt.role.clone().unwrap_or_else(|| "eitaro".to_owned());
+    window.connect_realize(move |window| {
+        if let Some(surface) = window.surface().and_then(|it| it.downcast::<X11Surface>().ok()) {
+            surface.set_utf8_property("WM_WINDOW_ROLE", Some(&role));
+        }
+    });
+
+    let scroller = ScrolledWindow::new();
     scroller.set_widget_name("scroller");
-    window.add(&scroller);
+    scroller.set_focusable(true);
+    window.set_child(Some(&scroller));
 
     let vbox = gtk::Box::new(gtk::Orientation::Vertical, 2);
 
+    // Hidden until `/` is pressed
+    let entry = gtk::Entry::new();
+    entry.set_visible(false);
+    vbox.append(&entry);
+
     let label = gtk::Label::new(None);
     label.set_widget_name("label");
-    label.set_line_wrap(true);
+    label.set_wrap(true);
     label.set_selectable(true);
-    vbox.pack_end(&label, true, true, 0);
+    label.set_vexpand(true);
+    vbox.append(&label);
 
-    let entry = gtk::Entry::new();
-    vbox.pack_end(&entry, false, false, 0);
+    scroller.set_child(Some(&vbox));
 
-    scroller.add(&vbox);
-
-    let display = WidgetExt::display(&window);
-    let screen = display.default_screen();
     let css_provider = CssProvider::new();
-    StyleContext::add_provider_for_screen(&screen, &css_provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    css_provider.load_from_data("#label { background-color: #004040; }");
+    gtk::style_context_add_provider_for_display(&display, &css_provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 
-    css_provider.load_from_data("#label { background-color: #004040; }".as_bytes()).unwrap();
+    window.present();
+    scroller.grab_focus();
 
-    vbox.show();
-    label.show();
-    scroller.show();
-    window.show();
-
-    connect_events(window, &scroller, entry, dictionary_path, tx);
+    connect_events(&window, &scroller, &entry, dictionary_path, tx);
 
     let font_size = opt.font_size.unwrap_or(13.0);
+    let context = glib::MainContext::default();
 
     loop {
-        while gtk::events_pending() {
-            gtk::main_iteration();
-        }
+        while context.iteration(false) {}
 
         for entries in rx.try_iter().flatten() {
             let mut content = format!(r#"<span font="{}""#, font_size);
@@ -155,35 +162,34 @@ fn color(out: &mut String, s: &str, fg: &str, bg: Option<&str>, bold: bool) {
     write!(out, r#">{}</span>"#, markup_escape_text(s)).unwrap();
 }
 
-fn connect_events(window: gtk::Window, scroller: &gtk::ScrolledWindow, entry: gtk::Entry, dictionary_path: PathBuf, tx: SyncSender<Option<Vec<Entry>>>) {
+fn connect_events(window: &gtk::Window, scroller: &ScrolledWindow, entry: &gtk::Entry, dictionary_path: PathBuf, tx: SyncSender<Option<Vec<Entry>>>) {
     let delay = Delay::new(Duration::from_millis(250));
 
-    window.connect_delete_event(|_, _| {
-        exit(0);
-    });
+    window.connect_close_request(|_| exit(0));
 
-    entry.connect_key_press_event(clone_army!([window, scroller] move |entry, ev| {
-        let empty = entry.text().is_empty();
-        let key = to_key_string(ev);
-        match &*key {
+    // Capture phase: handle Return/Escape before the entry's inner text widget does
+    let entry_keys = EventControllerKey::new();
+    entry_keys.set_propagation_phase(PropagationPhase::Capture);
+    entry_keys.connect_key_pressed(clone_army!([scroller, entry] move |_, key, _, _| {
+        match &*to_key_string(key) {
             "Return" | "Escape" => {
-                if empty {
-                    entry.hide();
-                    window.set_focus(Some(&scroller));
+                if entry.text().is_empty() {
+                    entry.set_visible(false);
+                    scroller.grab_focus();
                 } else {
                     entry.set_text("");
                 }
-                return Propagation::Stop;
+                Propagation::Stop
             },
-            _ => (),
+            _ => Propagation::Proceed,
         }
-        Propagation::Proceed
     }));
+    entry.add_controller(entry_keys);
 
-    entry.connect_key_release_event(move |entry, _| {
+    entry.connect_changed(move |entry| {
         let query = entry.text();
         if query.is_empty() {
-            return Propagation::Proceed;
+            return;
         }
         if let Ok(entries) = Dictionary::get_word(&dictionary_path, &query) {
             thread::spawn(clone_army!([tx, delay] move || {
@@ -192,25 +198,23 @@ fn connect_events(window: gtk::Window, scroller: &gtk::ScrolledWindow, entry: gt
                 }
             }));
         }
-        Propagation::Proceed
     });
 
-    scroller.connect_delete_event(|_, _| exit(0));
-
-    scroller.connect_key_press_event(clone_army!([entry] move |scroller, ev| {
-        let key = to_key_string(ev);
-        match &*key {
+    let scroller_keys = EventControllerKey::new();
+    scroller_keys.connect_key_pressed(clone_army!([scroller, entry] move |_, key, _, _| {
+        match &*to_key_string(key) {
             "q" | "Escape" => exit(0),
-            "j" | "Down" => scroll(scroller, false),
-            "k" | "Up" => scroll(scroller, true),
+            "j" | "Down" => scroll(&scroller, false),
+            "k" | "Up" => scroll(&scroller, true),
             "slash" => {
-                window.set_focus(Some(&entry));
-                entry.show();
+                entry.set_visible(true);
+                entry.grab_focus();
             },
             _ => (),
         }
         Propagation::Proceed
     }));
+    scroller.add_controller(scroller_keys);
 }
 
 fn scroll(window: &ScrolledWindow, up: bool) {
@@ -222,7 +226,6 @@ fn scroll(window: &ScrolledWindow, up: bool) {
     adj.set_value(page_size + adj.value());
 }
 
-fn to_key_string(ev: &gdk::EventKey) -> String {
-    let keyval = ev.keyval();
-    keyval.name().map(|it| it.to_string()).unwrap_or_else(|| format!("{}", *keyval))
+fn to_key_string(key: gdk::Key) -> String {
+    key.name().map(|it| it.to_string()).unwrap_or_else(|| format!("{}", key.into_glib()))
 }
